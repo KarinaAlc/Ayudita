@@ -185,3 +185,7 @@ body.fit .legend-note { display: none; }
 .card h3 .info { display: inline-flex; }
 .mini-sel { float: right; font-size: .76rem; padding: 1px 4px; margin-left: 6px; font-weight: 400; }
 body.fit .chart { min-height: 70px !important; }
+.chart.tree svg { width: 100%; height: 100%; display: block; }
+.card .chart.tall.tree { height: 420px; }
+body.fit .card.ffull { grid-column: 1 / -1; }
+.card.ffull .chart.tall.tree { height: 440px; }

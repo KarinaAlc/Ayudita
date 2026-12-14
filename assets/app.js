@@ -243,48 +243,96 @@
     ];
   }
 
-  function secEmbudo() {
+  // Árbol de descomposición del embudo (como en el Power BI)
+  function funnelTree(f, ks) {
+    const p = P();
+    const R = ramp(), dark = accent(), light = R[2];
+    const lead = f[0].n || 1;
+    const per = (state.periodos.size ? p.periods.filter((x) => state.periodos.has(x)) : p.periods);
+    const admOf = (set) => funnelFrom(etapaCounts(set))[4].n;
+    const kp = (fn) => new Set([...ks].filter(fn));
+    let groups; // [[nombre|null, [[periodo, n]]]]
+    if (p.modalities) {
+      const mods = p.modalities.filter((md) => !state.mod || md === state.mod);
+      groups = mods.map((md) => [md, per.map((pp) => [pp, admOf(kp((k) => p.keys[k][0] === pp && p.keys[k][1] === md))]).filter((x) => x[1] > 0)]).filter((g) => g[1].length);
+    } else groups = [[null, per.map((pp) => [pp, admOf(kp((k) => p.keys[k][0] === pp))]).filter((x) => x[1] > 0)]];
+    const sub = groups.map((g) => (g[0] && g[1].length > 5 ? 2 : 1));
+    const nRows = groups.reduce((a, g, i) => a + Math.ceil(g[1].length / sub[i]), 0);
+    const ncol = p.modalities ? 7 : 6;
+    const W = 1200, NW = 136, BH = 34, BG = 6, GG = 14;
+    const H = Math.max(400, 34 + nRows * (BH + BG) + (groups.length - 1) * GG);
+    const lastW = sub.some((x) => x > 1) ? 2 * 104 + 6 : NW;
+    const cx = (j) => (j === ncol - 1 ? W - lastW - 4 : 6 + j * ((W - lastW - NW - 40) / (ncol - 2)));
+    const d = (H - 200) / 4, y0 = H - 150;
+    const yP = (j) => y0 - j * d, yN = (j) => yP(j - 1) + d * 1.25;
+    const e = (t) => esc(String(t));
+    let o = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Embudo de conversión como árbol de descomposición" font-family="inherit">`;
+    for (let j = 0; j < ncol; j++) o += `<rect x="${cx(j)}" y="2" width="${NW}" height="18" fill="#fff" stroke="#1d2430" stroke-width="1"/><text x="${cx(j) + NW / 2}" y="15" text-anchor="middle" font-size="11" font-weight="700" fill="#1d2430">E${j}</text>`;
+    const link = (x1, y1, x2, y2) => { const mx = (x1 + x2) / 2; o += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="${dark}" stroke-opacity=".55" stroke-width="1.4"/>`; };
+    const node = (j, y, name, n, parent) => {
+      const x = cx(j), w = Math.max(2, (NW * n) / lead);
+      const tip = `${name}: ${NF.format(n)} · ${pct(n, lead)} de los leads${parent ? ` · ${pct(n, parent)} de la etapa anterior` : ""}`;
+      o += `<g><title>${e(tip)}</title><rect x="${x}" y="${y}" width="${NW}" height="16" fill="${light}"/><rect x="${x}" y="${y}" width="${w}" height="16" fill="${dark}"/>`;
+      o += `<text x="${x + NW / 2}" y="${y + 12.5}" text-anchor="middle" font-size="12" font-weight="700" fill="${n / lead >= 0.6 ? "#fff" : "#1d2430"}">${e(pct(n, lead))}</text>`;
+      o += `<text x="${x + 2}" y="${y + 32}" font-size="12.5" font-weight="700" fill="#1d2430">${e(name)}</text><text x="${x + NW - 2}" y="${y + 32}" text-anchor="end" font-size="12.5" fill="#1d2430">${NF.format(n)}</text>`;
+      if (parent) o += `<text x="${x + NW - 2}" y="${y + 48}" text-anchor="end" font-size="11.5" fill="#7a828e">${e(pct(n, parent))}</text>`;
+      o += `</g>`;
+    };
+    const names = ["Lead", "Interesados", "Candidatos", "Postulantes", "Admitidos"];
+    const noNames = ["", "No interesados", "No candidatos", "No postulantes", "No admitidos"];
+    for (let j = 1; j <= 4; j++) { link(cx(j - 1) + NW, yP(j - 1) + 8, cx(j), yP(j) + 8); link(cx(j - 1) + NW, yP(j - 1) + 8, cx(j), yN(j) + 8); }
+    for (let j = 0; j <= 4; j++) node(j, yP(j), names[j], f[j].n, j ? f[j - 1].n : 0);
+    for (let j = 1; j <= 4; j++) node(j, yN(j), noNames[j], f[j].no ? f[j].no[1] : f[j - 1].n - f[j].n, f[j - 1].n);
+    // E5 (+E6): admitidos por modalidad y periodo
+    let yb = 28 + Math.max(0, (H - 34 - nRows * (BH + BG) - (groups.length - 1) * GG) / 2);
+    const bx = cx(ncol - 1), ax = cx(4) + NW, ay = yP(4) + 8;
+    groups.forEach(([gname, rows], gi) => {
+      const sc = sub[gi], nr = Math.ceil(rows.length / sc), bw = sc > 1 ? 104 : NW;
+      const top = yb, bot = yb + nr * (BH + BG) - BG, mid = (top + bot) / 2;
+      let sx = ax, sy = ay;
+      if (gname) {
+        const mx = cx(5), mw = NW - 24, tot = rows.reduce((a, r) => a + r[1], 0);
+        link(ax, ay, mx, mid);
+        o += `<g><title>${e(`${gname}: ${NF.format(tot)} admitidos`)}</title><rect x="${mx}" y="${mid - 17}" width="${mw}" height="34" fill="#fff" stroke="#1d2430"/><text x="${mx + mw / 2}" y="${mid - 3}" text-anchor="middle" font-size="12" font-weight="700" fill="#1d2430">${e(gname)}</text><text x="${mx + mw / 2}" y="${mid + 12}" text-anchor="middle" font-size="11.5" fill="#1d2430">${NF.format(tot)}</text></g>`;
+        sx = mx + mw; sy = mid;
+      }
+      const bk = bx - 14, t1 = top + BH / 2, b1 = bot - BH / 2;
+      o += `<path d="M${sx},${sy} C${(sx + bk) / 2},${sy} ${(sx + bk) / 2},${mid} ${bk},${mid}" fill="none" stroke="${dark}" stroke-opacity=".55" stroke-width="1.4"/>`;
+      o += nr > 1 ? `<path d="M${bx},${t1} H${bk + 6} Q${bk},${t1} ${bk},${t1 + 6} V${b1 - 6} Q${bk},${b1} ${bk + 6},${b1} H${bx}" fill="none" stroke="${dark}" stroke-opacity=".55" stroke-width="1.4"/>` : `<path d="M${bk},${mid} H${bx}" stroke="${dark}" stroke-opacity=".55" stroke-width="1.4"/>`;
+      rows.forEach(([pp, n], r) => {
+        const y = top + (r % nr) * (BH + BG), x = bx + Math.floor(r / nr) * (bw + 6);
+        o += `<g><title>${e(`Admisión ${pp}${gname ? " · " + gname : ""}: ${NF.format(n)} admitidos`)}</title><rect x="${x}" y="${y}" width="${bw}" height="${BH}" fill="${light}" fill-opacity=".45" stroke="#1d2430"/><text x="${x + bw / 2}" y="${y + 14}" text-anchor="middle" font-size="${sc > 1 ? 11 : 12}" font-weight="700" fill="#1d2430">Admisión ${e(pp)}</text><text x="${x + bw / 2}" y="${y + 28}" text-anchor="middle" font-size="12" fill="#1d2430">${NF.format(n)}</text></g>`;
+      });
+      yb = bot + BG + GG;
+    });
+    return o + `</svg>`;
+  }
+
+  function secEmbudo2() { return secEmbudo(true); }
+  function secEmbudo(detail) {
     const p = P();
     const ks = keySet(true);
-    const { main, g } = section("Análisis del embudo de conversión",
+    const { main, g } = section(detail ? "Detalle del embudo por etapa y periodo" : "Análisis del embudo de conversión",
       "Lead: todos los posibles contactos. Interesado: tuvo contacto con el programa (mailing o redes). Candidato: se inscribió en la plataforma de admisión. Postulante: pagó su derecho de admisión. Admitido: aprobó la evaluación (entrevista, expediente y examen). Matriculado: se matriculó en su primer semestre. El estado actual se mide en el semestre " + D.corte + ".");
     main.appendChild(el("p", { class: "callout" }, `El filtro <b>Condición</b> no se aplica al embudo, porque el embudo muestra todas las etapas. La etapa Lead se registra desde ${state.prog === "MGPP" ? "la admisión 2023-2" : "la admisión 2023-1"}; en las admisiones anteriores los leads equivalen a los interesados.`));
     const m = etapaCounts(ks);
     const f = funnelFrom(m);
-    const kp = el("div", { class: "kpis" });
-    f.forEach((s, i) => kpi(kp, s.et, NF.format(s.n), i ? `${pct(s.n, f[i - 1].n)} de la etapa anterior` : "100%", true));
-    kpi(kp, "Egresados", NF.format(m.get("Egresado")), `${pct(m.get("Egresado"), f[5].n)} de los matriculados`, true);
-    main.insertBefore(kp, null);
-    main.appendChild(g);
+    if (!detail) {
+      const kp = el("div", { class: "kpis" });
+      f.forEach((s, i) => kpi(kp, s.et, NF.format(s.n), i ? `${pct(s.n, f[i - 1].n)} de la etapa anterior` : "100%", true));
+      kpi(kp, "Egresados", NF.format(m.get("Egresado")), `${pct(m.get("Egresado"), f[5].n)} de los matriculados`, true);
+      main.insertBefore(kp, null);
+      main.appendChild(g);
 
     // Embudo
-    const c = card(g, "Embudo (todas las admisiones seleccionadas)", "w8 fs2");
-    const wrap = el("div", { class: "chart tall" });
-    const cv = el("canvas", { role: "img", "aria-label": "Embudo de conversión" });
-    wrap.appendChild(cv); c.appendChild(wrap);
-    const max = f[0].n || 1;
-    charts.push(new Chart(cv, {
-      type: "bar",
-      data: { labels: f.map((s) => s.et.replace("Matriculados (1.er semestre)", "Matriculados 1.er sem.")), datasets: [{ data: f.map((s) => s.n), backgroundColor: accent2(), borderRadius: 4, borderSkipped: "start", barPercentage: 0.85, categoryPercentage: 0.9, minBarLength: 2 }] },
-      options: {
-        indexAxis: "y",
-        layout: { padding: { right: 8 } },
-        scales: { x: { display: false, beginAtZero: true, max }, y: { grid: { display: false }, border: { display: false }, ticks: { font: { size: state.fit ? 11 : 12, weight: 600 }, color: "#1d2430" } } },
-        plugins: {
-          tooltip: { callbacks: { label: (it) => { const i = it.dataIndex; return `${NF.format(f[i].n)} · ${pct(f[i].n, f[0].n)} de los leads${i ? ` · ${pct(f[i].n, f[i - 1].n)} de la etapa anterior` : ""}`; } } },
-          datalabels: {
-            display: true, clamp: true,
-            anchor: (ctx) => (f[ctx.dataIndex].n / max >= 0.35 ? "end" : "end"),
-            align: (ctx) => (f[ctx.dataIndex].n / max >= 0.35 ? "start" : "end"),
-            offset: 6,
-            color: (ctx) => (f[ctx.dataIndex].n / max >= 0.35 ? "#fff" : "#1d2430"),
-            font: { weight: 700, size: state.fit ? 11 : 12 },
-            formatter: (_, ctx) => { const i = ctx.dataIndex; return `${NF.format(f[i].n)} · ${pct(f[i].n, f[0].n)}`; },
-          },
-        },
-      },
-    }));
-    c.appendChild(el("div", { class: "meta" }, `<span>% respecto del total de leads. Lead se registra desde ${state.prog === "MGPP" ? "2023-2" : "2023-1"}; antes, leads = interesados.</span>`));
+    const c = card(g, "Embudo de conversión (todas las admisiones seleccionadas)", "w12 ffull");
+    const wrap = el("div", { class: "chart tall tree" });
+    c.appendChild(wrap);
+    wrap.innerHTML = funnelTree(f, ks);
+    c.appendChild(el("div", { class: "meta" }, `<span>Barra y % superior: respecto del total de leads. % gris: respecto de la etapa anterior. E5: admitidos por ${p.modalities ? "modalidad y " : ""}periodo de admisión. Lead se registra desde ${state.prog === "MGPP" ? "2023-2" : "2023-1"}; antes, leads = interesados.</span>`));
+    return;
+    }
+    main.appendChild(g);
 
     // Quiénes salen en cada etapa
     const c2 = card(g, "Quiénes no pasan a la etapa siguiente", p.modalities ? "" : "fs2");
@@ -545,7 +593,7 @@
     main.appendChild(n);
   }
 
-  const SECS = { embudo: secEmbudo, socio: secSocio, academico: secAcademico, estudios: secEstudios, resultados: secResultados, laboral: secLaboral, desempeno: secDesempeno, notas: secNotas };
+  const SECS = { embudo: secEmbudo, embudo2: secEmbudo2, socio: secSocio, academico: secAcademico, estudios: secEstudios, resultados: secResultados, laboral: secLaboral, desempeno: secDesempeno, notas: secNotas };
 
   // ---------- render ----------
   function render() {
@@ -574,7 +622,9 @@
     if (!g) return;
     if (!state.fit || state.sec === "notas") { g.style.gridTemplateColumns = ""; g.style.gridTemplateRows = ""; return; }
     const cards = [...g.children];
-    const cells = cards.reduce((s, c) => s + (c.classList.contains("fs2") ? 2 : 1), 0);
+    const full = cards.some((c) => c.classList.contains("ffull"));
+    const cells = cards.reduce((s, c) => s + (c.classList.contains("ffull") ? 0 : c.classList.contains("fs2") ? 2 : 1), 0);
+    if (full && !cells) { g.style.gridTemplateColumns = "minmax(0, 1fr)"; g.style.gridTemplateRows = "minmax(0, 1fr)"; return; }
     const rows = cells <= 3 ? 1 : cells <= 8 ? 2 : 3;
     const cols = Math.ceil(cells / rows);
     g.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
