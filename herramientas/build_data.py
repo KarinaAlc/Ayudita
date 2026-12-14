@@ -347,6 +347,8 @@ def build(prog, path, pendientes):
                 if c in ac.columns and s(r[c]):
                     org = s(r.get(c + "_Organizacion")) or SIN
                     A.add("es_" + tipo, k, org)
+                    y = num(r.get(c + "_Año"))
+                    A.add("esy_" + tipo, k, "%s¦%s" % (int(y) if y else SIN, org))
         # resultados intermedios (solo quienes tienen puntaje registrado)
         for n_, c in item_cols:
             v = num(r[c])
@@ -358,7 +360,7 @@ def build(prog, path, pendientes):
             A.add("ri_ECAP (puntaje)", k, ecap_cat(r[c_ecap]))
         if c_notas and s(r[c_notas]):
             A.add("ri_Promedio de notas de pregrado", k, nota_cat(r[c_notas]) if num(r[c_notas]) is not None and num(r[c_notas]) <= 20 else SIN)
-        for m, c in [("Entrevista", c_ent), ("Expediente", c_exp), ("Nota final", c_fin)]:
+        for m, c in [("Entrevista", c_ent), ("Expediente", c_exp), ("Examen escrito", c_exam), ("Nota final", c_fin)]:
             v = num(r[c]) if c else None
             if v is not None and 0 < v <= 20:
                 A.addnum("ac_" + m, k, v)

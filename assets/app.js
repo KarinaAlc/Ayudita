@@ -20,7 +20,7 @@
   Chart.defaults.plugins.legend.display = false;
   Chart.defaults.plugins.datalabels.display = false;
   Chart.defaults.maintainAspectRatio = false;
-  Chart.defaults.animation = { duration: 250 };
+  Chart.defaults.animation = false; // dibujo inmediato: evita gráficos en blanco al cambiar de tamaño o en pantalla completa
 
   const ETAPAS = D.etapas;
   const COND = [
@@ -121,6 +121,10 @@
   /* Gráfico de barras de una dimensión. "Sin dato" se muestra aparte, en gris, y no entra en los %. */
   function barCard(parent, title, dim, ks, o = {}) {
     const c = card(parent, title, o.cls || "");
+    if (o.legend) {
+      c.querySelector("h3").appendChild(el("span", { class: "info", title: o.legend.join("\n"), tabindex: "0", "aria-label": "Leyenda" }, "i"));
+      c.querySelector("h3").title = o.legend.join("\n");
+    }
     const m = count(dim, ks);
     const { rows, sd } = ordered(m, o.order, { top: o.top });
     const valid = rows.reduce((t, r) => t + r[1], 0);
@@ -145,7 +149,7 @@
         },
         plugins: {
           tooltip: { callbacks: {
-            title: (it) => labels[it[0].dataIndex],
+            title: (it) => (o.legendMap && o.legendMap[labels[it[0].dataIndex]]) || labels[it[0].dataIndex],
             label: (it) => {
               const n = it.raw, lab = labels[it.dataIndex];
               return lab === SIN ? `${NF.format(n)} sin dato (fuera del %)` : `${NF.format(n)} · ${pct(n, valid)} de quienes tienen dato`;
@@ -157,6 +161,7 @@
         },
       },
     }));
+    if (o.legend) c.appendChild(el("div", { class: "legend-note" }, o.legend.map(esc).join(" · ")));
     const sdm = o.showSD === false ? 0 : sd;
     meta(c, valid, sdm, () => tableHTML(rows, valid, sdm, { head: o.head }), o.note);
     return c;
@@ -253,28 +258,36 @@
     main.appendChild(g);
 
     // Embudo
-    const c = card(g, "Embudo (todas las admisiones seleccionadas)", "w8");
+    const c = card(g, "Embudo (todas las admisiones seleccionadas)", "w8 fs2");
     const wrap = el("div", { class: "chart tall" });
     const cv = el("canvas", { role: "img", "aria-label": "Embudo de conversión" });
     wrap.appendChild(cv); c.appendChild(wrap);
     const max = f[0].n || 1;
     charts.push(new Chart(cv, {
       type: "bar",
-      data: { labels: f.map((s) => s.et), datasets: [{ data: f.map((s) => [-s.n / 2, s.n / 2]), backgroundColor: accent2(), borderRadius: 4, borderSkipped: false, barPercentage: 0.92, categoryPercentage: 0.92, minBarLength: 3 }] },
+      data: { labels: f.map((s) => s.et.replace("Matriculados (1.er semestre)", "Matriculados 1.er sem.")), datasets: [{ data: f.map((s) => s.n), backgroundColor: accent2(), borderRadius: 4, borderSkipped: "start", barPercentage: 0.85, categoryPercentage: 0.9, minBarLength: 2 }] },
       options: {
         indexAxis: "y",
-        scales: { x: { display: false, min: -max / 2, max: max / 2 }, y: { grid: { display: false }, border: { display: false }, ticks: { font: { size: state.fit ? 11 : 12, weight: 600 }, color: "#1d2430",
-          callback: (_, i) => [f[i].et, `${NF.format(f[i].n)} · ${pct(f[i].n, f[0].n)}`] } } },
+        layout: { padding: { right: 8 } },
+        scales: { x: { display: false, beginAtZero: true, max }, y: { grid: { display: false }, border: { display: false }, ticks: { font: { size: state.fit ? 11 : 12, weight: 600 }, color: "#1d2430" } } },
         plugins: {
           tooltip: { callbacks: { label: (it) => { const i = it.dataIndex; return `${NF.format(f[i].n)} · ${pct(f[i].n, f[0].n)} de los leads${i ? ` · ${pct(f[i].n, f[i - 1].n)} de la etapa anterior` : ""}`; } } },
-          datalabels: { display: false },
+          datalabels: {
+            display: true, clamp: true,
+            anchor: (ctx) => (f[ctx.dataIndex].n / max >= 0.35 ? "end" : "end"),
+            align: (ctx) => (f[ctx.dataIndex].n / max >= 0.35 ? "start" : "end"),
+            offset: 6,
+            color: (ctx) => (f[ctx.dataIndex].n / max >= 0.35 ? "#fff" : "#1d2430"),
+            font: { weight: 700, size: state.fit ? 11 : 12 },
+            formatter: (_, ctx) => { const i = ctx.dataIndex; return `${NF.format(f[i].n)} · ${pct(f[i].n, f[0].n)}`; },
+          },
         },
       },
     }));
     c.appendChild(el("div", { class: "meta" }, `<span>% respecto del total de leads. Lead se registra desde ${state.prog === "MGPP" ? "2023-2" : "2023-1"}; antes, leads = interesados.</span>`));
 
     // Quiénes salen en cada etapa
-    const c2 = card(g, "Quiénes no pasan a la etapa siguiente", "");
+    const c2 = card(g, "Quiénes no pasan a la etapa siguiente", p.modalities ? "" : "fs2");
     let h = `<table class="tbl"><thead><tr><th>Etapa</th><th>Total</th><th>% de la etapa previa</th></tr></thead><tbody>`;
     f.forEach((s, i) => { if (s.no) h += `<tr><td>${esc(s.no[0])}</td><td>${NF.format(s.no[1])}</td><td>${pct(s.no[1], f[i - 1].n)}</td></tr>`; });
     h += `</tbody></table>`;
@@ -283,6 +296,18 @@
     [["Estudiante activo", "Estudiantes activos"], ["Egresado", "Egresados"], ["No matriculado (2026-2)", "No matriculados en " + D.corte]].forEach(([e, l]) => { h2 += `<tr><td>${l}</td><td>${NF.format(m.get(e))}</td><td>${pct(m.get(e), ac)}</td></tr>`; });
     h2 += `</tbody></table>`;
     c2.appendChild(el("div", {}, h + h2));
+
+    // Embudo por modalidad (solo MGPP)
+    if (p.modalities) {
+      const cm = card(g, "Embudo por modalidad", "");
+      const mods = p.modalities.filter((md) => !state.mod || md === state.mod);
+      const fm = mods.map((md) => [md, funnelFrom(etapaCounts(new Set([...ks].filter((k) => p.keys[k][1] === md))))]);
+      let hm = `<table class="tbl"><thead><tr><th>Etapa</th>${fm.map(([md]) => `<th>${esc(md)}</th>`).join("")}</tr></thead><tbody>`;
+      f.forEach((s, i) => { hm += `<tr><td>${esc(s.et.replace("Matriculados (1.er semestre)", "Matric. 1.er sem."))}</td>${fm.map(([, ff]) => `<td>${NF.format(ff[i].n)}</td>`).join("")}</tr>`; });
+      hm += `<tr><td>Egresados</td>${mods.map((md) => `<td>${NF.format(etapaCounts(new Set([...ks].filter((k) => p.keys[k][1] === md))).get("Egresado"))}</td>`).join("")}</tr>`;
+      hm += `<tr><td>Admitidos / postulantes</td>${fm.map(([, ff]) => `<td>${pct(ff[4].n, ff[3].n)}</td>`).join("")}</tr></tbody></table>`;
+      cm.appendChild(el("div", {}, hm));
+    }
 
     // Tabla por periodo con total de todas las admisiones
     const c3 = card(g, "Embudo por periodo de admisión", "w12 fs2");
@@ -379,7 +404,7 @@
     const tot = [...gr.entries()].filter(([c]) => c !== SIN).reduce((a, [, n]) => a + n, 0);
     const kp = el("div", { class: "kpis" });
     ["Bachiller", "Magíster", "Doctor"].forEach((x) => kpi(kp, x, pct(gr.get(x) || 0, tot), NF.format(gr.get(x) || 0) + " personas", true));
-    const pe = ["Entrevista", "Expediente", "Nota final"].map((m) => [m, mean("ac_" + m, ks)]);
+    const pe = ["Entrevista", "Expediente", "Examen escrito", "Nota final"].map((m) => [m, mean("ac_" + m, ks)]);
     main.appendChild(kp); main.appendChild(g);
     barCard(g, "Ranking de universidad de procedencia", "ac_top", ks, { order: ["Top 1", "Top 2", "Top 3", "Top 4", "Top 5", "Otros"], horizontal: false });
     barCard(g, "Tipo de universidad", "ac_tipo", ks, { horizontal: false });
@@ -403,7 +428,23 @@
     const ks = keySet();
     const { main, g } = section("Estudios adicionales", "Institución donde realizaron cursos, diplomaturas, especializaciones, diplomados, maestrías y doctorados (hasta dos por tipo y persona). Los nombres de instituciones se muestran como están en la base.");
     main.appendChild(g);
-    ["Cursos", "Diplomaturas", "Especializaciones", "Diplomados", "Maestrías", "Doctorados"].forEach((t) => tableCard(g, t, "es_" + t, ks, { head: "Institución", top: 25 }));
+    ["Cursos", "Diplomaturas", "Especializaciones", "Diplomados", "Maestrías", "Doctorados"].forEach((tp) => {
+      const raw = count("esy_" + tp, ks);
+      const c = card(g, tp, "");
+      const years = [...new Set([...raw.keys()].map((x) => x.split("¦")[0]))].filter((y) => y !== SIN).sort().reverse();
+      const sel = el("select", { "aria-label": "Año de " + tp, class: "mini-sel" }, `<option value="">Todos los años</option>` + years.map((y) => `<option>${y}</option>`).join("") + (raw.size && [...raw.keys()].some((x) => x.startsWith(SIN + "¦")) ? `<option value="${SIN}">Año sin dato</option>` : ""));
+      c.querySelector("h3").appendChild(sel);
+      const box = el("div", { class: "scroll" });
+      c.appendChild(box);
+      const draw = () => {
+        const m = new Map();
+        for (const [key, n] of raw) { const [y, org] = key.split("¦"); if (!sel.value || y === sel.value) m.set(org, (m.get(org) || 0) + n); }
+        const { rows, sd } = ordered(m, null, { top: 25 });
+        const valid = rows.reduce((s, r) => s + r[1], 0);
+        box.innerHTML = valid || sd ? tableHTML(rows, valid, sd, { head: "Institución", bars: true }) : '<div class="empty">Sin registros</div>';
+      };
+      sel.onchange = draw; draw();
+    });
   }
 
   function secResultados() {
@@ -434,10 +475,11 @@
     main.appendChild(kp); main.appendChild(g);
     tableCard(g, "Centro de trabajo", "la_centro", ks, { cls: "w6", head: "Centro de trabajo", top: 30, tag: (c) => (gen.has(c) ? "genérico" : ""), note: "«genérico»: el nombre no identifica la institución. Los centros con menos de 5 personas en el programa se agrupan." });
     barCard(g, "Sueldo mensual", "la_sueldo", ks, { order: D.orden.soles, horizontal: true, cls: "w6" });
-    barCard(g, "Experiencia profesional (puntaje)", "la_exp", ks, { order: ["0", "1", "1.5", "2", "2.5", "3", "3.5", "4", "4.5", "5"], horizontal: false });
+    const EXP = ["1: menos de 3 años de experiencia", "2: 3 años o más de experiencia general", "3: 3 años o más de experiencia en el Estado", "4: hasta 1 año en mandos intermedios o altos en el Estado", "5: más de 1 año en mandos intermedios o altos en el Estado"];
+    barCard(g, "Experiencia profesional (puntaje)", "la_exp", ks, { order: ["0", "1", "1.5", "2", "2.5", "3", "3.5", "4", "4.5", "5"], horizontal: false, legend: EXP, legendMap: Object.fromEntries(EXP.map((x) => [x[0], x])) });
     barCard(g, "Tipo de organización", "la_org", ks, { horizontal: false });
     barCard(g, "Tipo de poder (sector público)", "la_poder", ks, { horizontal: true, showSD: false, note: "solo organizaciones públicas" });
-    barCard(g, "Grupo de cargo", "la_grupo", ks, { horizontal: true, cls: "w6" });
+    barCard(g, "Grupo de cargo", "la_grupo", ks, { horizontal: true, cls: "w6", legend: ["Funcionario: funcionario, fiscal y gerencia", "Profesional especializado: asesor, abogado, auditor, docente, geógrafo, consultor y médico", "Asistente: asistente, auxiliar y técnico"] });
     tableCard(g, "Nivel de cargo", "la_nivel", ks, { cls: "w6", head: "Nivel", top: 20 });
     barCard(g, "Sector económico", "la_sector", ks, { horizontal: true, cls: "w6" });
     tableCard(g, "Actividad económica", "la_actividad", ks, { cls: "w6", head: "Actividad", top: 20 });
@@ -538,6 +580,7 @@
     g.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
     g.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
     if (mapa) setTimeout(() => mapa.invalidateSize(), 50);
+    requestAnimationFrame(() => charts.forEach((c) => { c.resize(); c.update("none"); }));
   }
 
   function buildFilters() {
@@ -567,6 +610,15 @@
   document.addEventListener("fullscreenchange", () => {
     document.getElementById("btn-full").textContent = document.fullscreenElement ? "Salir de pantalla completa" : "Pantalla completa";
   });
+  let rT = null, lastW = window.innerWidth, lastH = window.innerHeight;
+  window.addEventListener("resize", () => {
+    clearTimeout(rT);
+    rT = setTimeout(() => {
+      if (Math.abs(window.innerWidth - lastW) < 2 && Math.abs(window.innerHeight - lastH) < 2) return;
+      lastW = window.innerWidth; lastH = window.innerHeight; render();
+    }, 180);
+  });
+  document.addEventListener("fullscreenchange", () => setTimeout(render, 250));
   document.getElementById("f-mod").onchange = (e) => { state.mod = e.target.value; render(); };
   document.getElementById("f-cond").onchange = (e) => { state.cond = +e.target.value; render(); };
   document.getElementById("f-reset").onclick = () => { state.periodos.clear(); state.mod = ""; state.cond = 0; buildFilters(); render(); };
